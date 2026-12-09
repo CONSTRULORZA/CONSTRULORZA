@@ -131,7 +131,8 @@ async function dbAddMsg(proyecto_id,canal,autor,texto,foto_url,ts){
     const row={proyecto_id,canal,autor,texto:texto||'',foto_url:foto_url||null};
     if(ts)row.created_at=new Date(ts).toISOString();
     const {error}=await sb.from('mensajes').insert(row);
-    if(!error){cloudState.ok=true;updCloudBadge()}
+    if(error)console.error('Supabase INSERT mensajes',error.code,error.message,row);
+    else{cloudState.ok=true;updCloudBadge()}
   }catch(err){console.warn('dbAddMsg:',err)}
 }
 async function dbSaveObra(id,datos){
@@ -161,6 +162,7 @@ async function initCloud(){
       sb.from('obras_verificadas').select('*').order('created_at',{ascending:true}),
       sb.from('configuracion').select('*').eq('clave','tarifas_base').maybeSingle()
     ]);
+    [['proyectos',rP],['mensajes',rM],['obras_verificadas',rO],['configuracion',rC]].forEach(([n,r])=>{if(r.error)console.error('Supabase SELECT',n,r.error.code,r.error.message)});
     if(rP.error&&rM.error&&rO.error&&rC.error)throw rP.error;
     cloudState.ok=true;
     if(rC.data&&rC.data.valor){
@@ -247,9 +249,12 @@ async function initCloud(){
           S.rates={...DEF,...payload.new.valor};save();render();
         }
       })
-      .subscribe();
+      .subscribe(status=>{
+        console.log('Realtime:',status);
+        if(status==='SUBSCRIBED'){cloudState.ok=true;updCloudBadge()}
+      });
   }catch(err){
-    console.warn('Supabase init fallback:',err);
+    console.error('Supabase init falló:',err);
   }
 }
 
