@@ -137,6 +137,41 @@ async function dbAddMsg(proyecto_id,canal,autor,texto,foto_url,ts){
     else{cloudState.ok=true;updCloudBadge()}
   }catch(err){console.warn('dbAddMsg:',err)}
 }
+const myAs=k=>k==='a'?(ui.role==='admin'?'admin':'ally'):(ui.role==='admin'?'admin':'client');
+const msgStore=k=>k==='a'?(S.achats=S.achats||{}):(S.chats=S.chats||{});
+function mergeMsg(m){
+  const st=msgStore(m.canal==='a'?'a':'c'),arr=(st[m.proyecto_id]=st[m.proyecto_id]||[]),ts=new Date(m.created_at).getTime();
+  if(m.id&&arr.some(x=>x.id===m.id))return false;
+  const i=arr.findIndex(x=>!x.id&&x.f===m.autor&&x.x===(m.texto||'')&&Math.abs((x.t||0)-ts)<8000);
+  if(i>=0){arr[i].id=m.id;return false}
+  arr.push({id:m.id,f:m.autor,t:ts,x:m.texto||'',img:m.foto_url||null});arr.sort((a,b)=>a.t-b.t);return true}
+const inCount=(pid,k,as)=>(msgStore(k)[pid]||[]).filter(m=>m.f!==as).length;
+const unreadN=(pid,k)=>Math.max(0,inCount(pid,k,myAs(k))-((S.seen||{})[pid+'|'+k+'|'+myAs(k)]||0));
+const markRead=(pid,k,as)=>{(S.seen=S.seen||{})[pid+'|'+k+'|'+(as||myAs(k))]=inCount(pid,k,as||myAs(k));save()};
+const ubadge=(pid,k)=>{const n=unreadN(pid,k);return n?` <span class="bdg" style="background:#c0392b;color:#fff">${n} nuevo${n>1?'s':''}</span>`:''};
+function seedSeen(){if(S.seenInit)return;S.seen=S.seen||{};for(const k of ['c','a'])for(const [pid] of Object.entries(msgStore(k)))for(const as of ['admin','client','ally'])S.seen[pid+'|'+k+'|'+as]=inCount(pid,k,as);S.seenInit=1;save()}
+function unreadList(){const out=[],ids=ui.role==='admin'?(S.quotes||[]).map(q=>q.id):ui.role==='aliado'?[ui.job]:(S.mine||[]),ks=ui.role==='aliado'?['a']:ui.role==='admin'?['c','a']:['c'];for(const pid of ids)for(const k of ks){const n=unreadN(pid,k);if(n)out.push({pid,k,n})}return out}
+function updUnread(){try{const L=unreadList(),n=L.reduce((a,x)=>a+x.n,0);document.title=(n?'('+n+') ':'')+'Construlorza';let b=document.getElementById('unreadbar');if(!b){b=document.createElement('button');b.id='unreadbar';b.style.cssText='position:fixed;left:50%;transform:translateX(-50%);bottom:calc(16px + env(safe-area-inset-bottom,0px));z-index:45;background:#c0392b;color:#fff;border-radius:999px;padding:10px 16px;font-size:13px;font-weight:700;box-shadow:0 4px 14px rgba(0,0,0,.35);display:none';b.onclick=()=>A.openUnread();document.body.appendChild(b)}if(n&&!ui.chat){b.textContent='💬 '+n+' mensaje'+(n>1?'s':'')+' nuevo'+(n>1?'s':'')+' · Abrir';b.style.display='block'}else b.style.display='none'}catch(x){}}
+function msgsHtml(){const c=ui.chat,q=c&&Q(c.id);if(!q)return '';const as=c.as,ms=((c.k==='a'?S.achats:S.chats)||{})[q.id]||[];
+  if(!ms.length)return `<div class="mu text-xs text-center mt-4">Aún no hay mensajes. Escribe el primero.</div>`;
+  return ms.map(m=>{const me=m.f===as;return `<div class="max-w-[85%] px-3 py-2 rounded-xl text-sm whitespace-pre-line ${me?'self-end':'self-start'}" style="background:${me?'var(--ch)':'var(--bg)'};color:${me?'var(--chtx)':'var(--tx)'}">${e(m.x)}${m.img?`<img src="${m.img}" style="max-width:100%;border-radius:8px;margin-top:4px">`:''}<div style="font-size:10px;opacity:.6;text-align:right">${new Date(m.t).toLocaleTimeString('es-CO',{hour:'2-digit',minute:'2-digit'})}</div></div>`}).join('')}
+function chatRefresh(inc){const c=ui.chat;if(!c)return;const box=document.getElementById('msgs');if(!box){render();return}
+  const near=box.scrollHeight-box.scrollTop-box.clientHeight<90;box.innerHTML=msgsHtml();
+  if(near||!inc)box.scrollTop=box.scrollHeight;
+  const nb=document.getElementById('newmsg');if(nb)nb.style.display=(inc&&!near)?'block':'none';
+  if(document.visibilityState==='visible')markRead(c.id,c.k||'c',c.as)}
+let pendR=false;
+function softRender(){if(ui.chat){updUnread();return}const a=document.activeElement;if(a&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)){pendR=true;updUnread();return}render()}
+document.addEventListener('focusout',()=>{if(pendR){pendR=false;setTimeout(()=>{if(!ui.chat)render()},250)}});
+function onIncoming(m){const k=m.canal==='a'?'a':'c';
+  if(ui.chat&&ui.chat.id===m.proyecto_id&&(ui.chat.k||'c')===k){chatRefresh(m.autor!==ui.chat.as);return}
+  softRender();if(m.autor!==myAs(k)){try{navigator.vibrate&&navigator.vibrate(120)}catch(x){}}}
+async function syncMsgs(pid){if(!sb||!pid)return;try{const {data,error}=await sb.from('mensajes').select('*').eq('proyecto_id',pid).order('created_at',{ascending:true});if(error){console.error('syncMsgs',error.code,error.message);return}let n=0,inc=false;(data||[]).forEach(m=>{if(mergeMsg(m)){n++;if(m.autor!==(ui.chat?ui.chat.as:myAs(m.canal==='a'?'a':'c')))inc=true}});if(n){save();if(ui.chat&&ui.chat.id===pid)chatRefresh(inc);else softRender()}else if(ui.chat&&ui.chat.id===pid)chatRefresh(false)}catch(err){console.warn('syncMsgs',err)}}
+async function syncAll(){if(!sb)return;try{const since=new Date(Date.now()-3*864e5).toISOString();const {data,error}=await sb.from('mensajes').select('*').gt('created_at',since).order('created_at',{ascending:true}).limit(1000);if(error)return;let last=null;(data||[]).forEach(m=>{if(mergeMsg(m))last=m});if(last){save();onIncoming(last)}}catch(x){}}
+let chatTimer=null,syncOn=false;
+function startChatPoll(){stopChatPoll();chatTimer=setInterval(()=>{if(ui.chat&&document.visibilityState==='visible')syncMsgs(ui.chat.id)},4000)}
+function stopChatPoll(){if(chatTimer){clearInterval(chatTimer);chatTimer=null}}
+function startSync(){if(syncOn||!sb)return;syncOn=true;setInterval(()=>{if(document.visibilityState==='visible')syncAll()},10000);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){syncAll();if(ui.chat)syncMsgs(ui.chat.id)}})}
 async function dbSaveObra(id,datos){
   if(!sb)return;
   try{
@@ -195,6 +230,7 @@ async function initCloud(){
         for(const m of arr)await dbAddMsg(pid,'a',m.f,m.x,m.img,m.t);
       }
     }
+    seedSeen();
     if(rO.data&&rO.data.length){
       const pf=[],ts=[];
       rO.data.forEach(row=>{
@@ -220,16 +256,9 @@ async function initCloud(){
         }
         save();render();
       })
-      .on('postgres_changes',{event:'INSERT',schema:'public',table:'mensajes'},payload=>{
+            .on('postgres_changes',{event:'INSERT',schema:'public',table:'mensajes'},payload=>{
         const m=payload.new;if(!m)return;
-        const st=m.canal==='a'?(S.achats=S.achats||{}):(S.chats=S.chats||{});
-        const arr=(st[m.proyecto_id]=st[m.proyecto_id]||[]);
-        const ts=new Date(m.created_at).getTime();
-        const dup=arr.some(x=>(m.id&&x.id===m.id)||(x.f===m.autor&&x.x===(m.texto||'')&&Math.abs((x.t||0)-ts)<4000));
-        if(!dup){
-          arr.push({id:m.id,f:m.autor,t:ts,x:m.texto||'',img:m.foto_url||null});
-          save();render();
-        }
+        if(mergeMsg(m)){save();onIncoming(m)}
       })
       .on('postgres_changes',{event:'*',schema:'public',table:'obras_verificadas'},payload=>{
         if(payload.eventType==='DELETE'){
@@ -257,8 +286,9 @@ async function initCloud(){
         if(status==='SUBSCRIBED'){cloudState.ok=true;cloudState.err='';updCloudBadge()}
         else if(status==='CHANNEL_ERROR'||status==='TIMED_OUT'){cloudState.err='Realtime: '+status;updCloudBadge()}
       });
+    startSync();
   }catch(err){
-    console.error('Supabase init falló:',err);cloudState.err='Init: '+((err&&err.message)||err);updCloudBadge();
+    console.error('Supabase init falló:',err);cloudState.err='Init: '+((err&&err.message)||err);updCloudBadge();startSync();
   }
 }
 
@@ -287,7 +317,7 @@ const marginHtml=q=>{const f=fin(q),sale=f.t||q.estimate.base,lbl=f.t?'Valor fin
  if(!q.agreed)return `<div class='mu text-xs mt-2'>Ingresa el costo acordado para ver tu margen neto (${lbl}: ${cop(sale)}).</div>`;
  const m=sale-q.agreed,p=m/sale*100,th=(S.rates.mg_min??35);
  return `<div class='grid grid-cols-3 gap-1 mt-2 text-center text-sm'><div><div class='mu' style='font-size:10px'>${lbl}</div>${cop(sale)}</div><div><div class='mu' style='font-size:10px'>Costo aliado</div>${cop(q.agreed)}</div><div><div class='mu' style='font-size:10px'>Margen neto</div><b style='color:${p>=th?'#1b8a4a':'#c0392b'}'>${cop(m)}<br>${p.toFixed(1)}%</b><div class='mu' style='font-size:10px'>meta ≥ ${th}%</div></div></div>`};
-const allyBlock=q=>`<div class='mt-3 rounded-xl p-3' style='background:var(--bg)'><div class='text-xs font-bold mb-2'>Negociación privada con aliado</div><div class='grid gap-2'><button class='btn2' data-i='${q.id}' onclick='A.achat(this.dataset.i)'>🔒 Chat Privado con Aliado</button><button class='btn3' data-i='${q.id}' onclick='A.allyLink(this.dataset.i)'>🔗 Generar y probar enlace de Aliado</button></div><label class='lbl'>Costo Final Acordado con Aliado (COP)</label><input id='ag_${q.id}' data-i='${q.id}' onchange='A.agree(this.dataset.i,this.value)' class='inp' type='number' inputmode='numeric' step='1000' placeholder='Ej: 1900000' value='${q.agreed||''}'><div id='mg_${q.id}'>${marginHtml(q)}</div></div>`;
+const allyBlock=q=>`<div class='mt-3 rounded-xl p-3' style='background:var(--bg)'><div class='text-xs font-bold mb-2'>Negociación privada con aliado</div><div class='grid gap-2'><button class='btn2' data-i='${q.id}' onclick='A.achat(this.dataset.i)'>🔒 Chat Privado con Aliado${ubadge(q.id,'a')}</button><button class='btn3' data-i='${q.id}' onclick='A.allyLink(this.dataset.i)'>🔗 Generar y probar enlace de Aliado</button></div><label class='lbl'>Costo Final Acordado con Aliado (COP)</label><input id='ag_${q.id}' data-i='${q.id}' onchange='A.agree(this.dataset.i,this.value)' class='inp' type='number' inputmode='numeric' step='1000' placeholder='Ej: 1900000' value='${q.agreed||''}'><div id='mg_${q.id}'>${marginHtml(q)}</div></div>`;
 const decI=(k,l)=>`<div class="flex-1"><label class="lbl">${l}</label><input class="inp" type="text" inputmode="decimal" autocomplete="off" placeholder="Ej: 1,80 m" value="${e(ui.c[k])}" oninput="A.m('${k}',this.value)"></div>`;
 function partsUI(c,carp){
  const blk=(s,lb)=>`${c.two?`<label class="lbl">Nombre de la parte</label><input class="inp" value="${e(c[lb])}" oninput="A.txt('${lb}',this.value)">`:''}<div class="flex gap-2">${decI('w'+s,'Ancho (m)')}${decI('h'+s,'Alto (m)')}${carp?decI('d'+s,'Fondo o profundidad (m)'):''}</div>`;
@@ -447,9 +477,10 @@ function allyJob(){
  const q=Q(ui.job);if(!q||!q.sent)return `<div class='card mt-4 mu'>Este enlace no está disponible.</div>`;
  const o=q.offers[q.offers.length-1];
  return `<div class='card mt-2'><div class='mu text-xs'>Trabajo para aliado</div><div class='text-2xl font-extrabold'>${q.code}</div><div class='pe font-semibold'>📍 ${e(q.customer.barrio)}</div>${q.items.map(i=>`<div class='mt-3 text-base'>${e(spec(i))}${i.photo?`<img src='${i.photo}' class='rounded-lg mt-2' style='max-height:220px'>`:''}</div>`).join('')}</div>
- <button class='btn2 w-full mt-3' onclick='A.allyChat()'>💬 Chat privado con Construlorza</button>
+ <button class='btn2 w-full mt-3' onclick='A.allyChat()'>💬 Chat privado con Construlorza${ubadge(ui.job,'a')}</button>
  ${o&&o.ok?`<div class='card mt-3' style='border-color:#1b8a4a'><b>✓ Tu oferta fue aprobada</b><div class='mt-1'>${cop(o.price)} · ${o.days} días</div></div>`:`<div class='card mt-3'><b>${o?'Tu oferta actual (puedes actualizarla)':'Tu oferta'}</b><label class='lbl'>Valor que cobras (COP)</label><input id='o_p' class='inp' type='number' inputmode='numeric' step='1000' value='${o?o.price:''}'><label class='lbl'>Días de entrega</label><input id='o_d' class='inp' type='number' inputmode='numeric' value='${o?o.days:''}'><label class='lbl'>Notas</label><textarea id='o_x' class='inp' rows='3'>${o?e(o.notes):''}</textarea><button class='btn mt-3' onclick='A.offer()'>${o?'Actualizar oferta':'Enviar oferta'}</button></div>`}`}
 function route(){const h=location.hash.slice(1),id=h.startsWith('aliado-')?h.slice(7):null;
+ const cm=h.match(/^chat-(CL-\d+)-([a-z0-9]{8,})$/i);if(cm){const q=(S.quotes||[]).find(x=>x.code.toLowerCase()===cm[1].toLowerCase());if(q&&q.ctoken&&q.ctoken===cm[2]){ui.role='cliente';S.mine=S.mine||[];if(!S.mine.includes(q.id)){S.mine.push(q.id);save()}ui.chat={id:q.id,as:'client',k:'c'};markRead(q.id,'c','client');render();syncMsgs(q.id);startChatPoll();return}}
  if(id){const q=S.quotes.find(x=>x.code.toLowerCase()===id.toLowerCase());ui.role='aliado';ui.job=q?q.id:'x';ui.chat=null}else if(ui.role==='aliado'){ui.role=ui.admin?'admin':'cliente';ui.job=null}
  render()}
 function docView(id){
@@ -500,8 +531,15 @@ const A={
       {f:'client',t:Date.now(),x:'FICHA TÉCNICA '+q.code+'\n• '+items.map(i=>spec(i)+(items.length>1?' → '+cop(rg(i).low)+' – '+cop(rg(i).high):'')).join('\n• ')+'\n• Estimado: '+cop(q.estimate.low)+' – '+cop(q.estimate.high)+' COP'+(za?' (incluye recargo logístico '+cop(za)+')':'')+'\n• Zona: '+ZONES[zi].n+'\n• Visita: '+q.customer.slot+' · '+q.customer.barrio},
       {f:'admin',t:Date.now()+1,x:'¡Hola '+q.customer.name.split(' ')[0]+'! Soy de Construlorza. Recibimos tu solicitud y te confirmamos la visita técnica en breve.'}];
     save();dbSaveQuote(q);for(const m of S.chats[id])dbAddMsg(id,'c',m.f,m.x,m.img,m.t);ui.form=false;ui.cart=[];ui.c=newC();ui.res=null;ui.chat={id,as:'client'};render()},
-  chat(id,as,k){ui.chat={id,as,k:k||'c'};render();},
-  closeChat(){ui.chat=null;render()},
+  chat(id,as,k){ui.chat={id,as,k:k||'c'};markRead(id,ui.chat.k,as);render();syncMsgs(id);startChatPoll()},
+  closeChat(){if(ui.chat)markRead(ui.chat.id,ui.chat.k||'c',ui.chat.as);ui.chat=null;stopChatPoll();try{if(/^#chat-/.test(location.hash))history.replaceState(null,'',location.href.split('#')[0])}catch(x){}render()},
+  openUnread(){const u=unreadList()[0];if(u)A.chat(u.pid,myAs(u.k),u.k)},
+  waNotify(){const c=ui.chat,q=c&&Q(c.id);if(!q)return;const base=location.href.split('#')[0];let link,tel='',txt;
+    if(c.k==='a'){link=base+'#aliado-'+q.code;txt='Hola, tienes un mensaje nuevo de Construlorza sobre el trabajo '+q.code+'. Ábrelo aquí: '+link}
+    else{if(!q.ctoken){q.ctoken=(Math.random().toString(36)+'000000').slice(2,8)+(Math.random().toString(36)+'000000').slice(2,8);save();dbSaveQuote(q)}
+      link=base+'#chat-'+q.code+'-'+q.ctoken;const d=String(q.customer.phone||'').replace(/\D/g,'');tel=d.length===10?'57'+d:d;
+      txt='Hola '+String(q.customer.name||'').split(' ')[0]+', tienes una respuesta nueva de Construlorza sobre tu solicitud '+q.code+'. Ábrela aquí: '+link}
+    window.open('https://wa.me/'+tel+'?text='+encodeURIComponent(txt),'_blank')},
   send(){const i=$('#cin'),x=i.value.trim();if(!x)return;
     const ts=Date.now(),pid=ui.chat.id,ch=ui.chat.k||'c',au=ui.chat.as,st=ch==='a'?(S.achats=S.achats||{}):S.chats;(st[pid]=st[pid]||[]).push({f:au,t:ts,x});save();dbAddMsg(pid,ch,au,x,null,ts);render();$('#cin')?.focus()},
   status(id,s){const q=Q(id);q.status=s;save();dbSaveQuote(q);render()},
@@ -604,7 +642,7 @@ function clientView(){
     <button class="card text-left" onclick="A.cat('mnt')"><div class="text-2xl">🧰</div><b>Mantenimiento</b><div class="mu text-sm">Pintura, hidrolavados y fontanería</div></button>
     <div class="card opacity-70" style="border-style:dashed"><div class="text-2xl">🔒</div><b>Remodelación Integral de Casa o Apartamento</b><div class="mt-1"><span class="bdg" style="background:var(--ac);color:#fff">Plan Premium - Próximamente</span></div></div></div>`;
     const mine=S.quotes.filter(q=>(S.mine||[]).includes(q.id));if(!mine.length)return h+vitrina();
-    h+=`<h2 class="font-bold mt-6 mb-2">Solicitudes recientes</h2>`+mine.map(q=>`<div class="card mb-2 flex flex-wrap items-center justify-between gap-2"><div class="min-w-0"><b>${q.code}</b> ${stageBadge(q)}<div class="mu text-xs truncate">${e(q.items.map(i=>i.label).join(' + '))} · ${e(q.customer.barrio)}</div></div><button class="btn2" onclick="A.chat('${q.id}','client')">💬 Chat</button>${rvBtn(q)}</div>`).join('');h+=vitrina();
+    h+=`<h2 class="font-bold mt-6 mb-2">Solicitudes recientes</h2>`+mine.map(q=>`<div class="card mb-2 flex flex-wrap items-center justify-between gap-2"><div class="min-w-0"><b>${q.code}</b> ${stageBadge(q)}<div class="mu text-xs truncate">${e(q.items.map(i=>i.label).join(' + '))} · ${e(q.customer.barrio)}</div></div><button class="btn2" onclick="A.chat('${q.id}','client')">💬 Chat${ubadge(q.id,'c')}</button>${rvBtn(q)}</div>`).join('');h+=vitrina();
     return h;
   }
   if(c.cat==='mnt')return mntMenu();if(c.cat==='dry')return dryForm(c);if(isSvc(c.cat))return svcForm(c);const carp=c.cat==='carp',types=carp?CARP:HERR;
@@ -636,10 +674,12 @@ function bookModal0(){
   <button class="btn mt-4" onclick="A.book()">Confirmar y abrir chat</button></div></div>`;
 }
 function chatModal(){
-  const q=Q(ui.chat.id),as=ui.chat.as,ms=((ui.chat.k==='a'?S.achats:S.chats)||{})[q.id]||[];
+  const q=Q(ui.chat.id);if(!q)return '';const as=ui.chat.as;
+  const wa=as==='admin'?`<button class="btn2" style="padding:5px 9px;font-size:12px" onclick="A.waNotify()">📲 Avisar por WhatsApp</button>`:'';
   return `<div class="fixed left-0 right-0 z-40 flex items-end" style="top:var(--vvt,0px);height:var(--vvh,100dvh);background:#0009"><div class="card w-full max-w-xl mx-auto flex flex-col" style="border-radius:18px 18px 0 0;height:88%">
   <div class="flex justify-between mb-2"><b>${ui.chat.k==='a'?(as==='ally'?'Chat privado con Construlorza':'Chat Privado con Aliado'):as==='client'?'Chat con Construlorza':'Chat con Cliente · '+e(q.customer.name)} <span class="mu text-xs">${q.code}</span></b><button onclick="A.closeChat()">✕</button></div>
-  <div id="msgs" class="flex-1 min-h-0 overflow-y-auto flex flex-col gap-2">${ms.map(m=>{const me=m.f===as;return `<div class="max-w-[85%] px-3 py-2 rounded-xl text-sm whitespace-pre-line ${me?'self-end':'self-start'}" style="background:${me?'var(--ch)':'var(--bg)'};color:${me?'var(--chtx)':'var(--tx)'}">${e(m.x)}${m.img?`<img src="${m.img}" style="max-width:100%;border-radius:8px;margin-top:4px">`:''}</div>`}).join('')}</div>
+  ${wa?`<div class="mb-2">${wa}<div class="mu" style="font-size:10px;margin-top:3px">Si no responde en la web, envíale el enlace por WhatsApp. Las notificaciones push con la app totalmente cerrada requieren infraestructura push nativa/PWA aparte.</div></div>`:''}
+  <div class="relative flex-1 min-h-0 flex flex-col"><div id="msgs" class="flex-1 min-h-0 overflow-y-auto flex flex-col gap-2">${msgsHtml()}</div><button id="newmsg" style="display:none;position:absolute;left:50%;transform:translateX(-50%);bottom:8px;background:#c0392b;color:#fff;border-radius:999px;padding:6px 14px;font-size:12px;font-weight:700" onclick="const b=document.getElementById('msgs');b.scrollTop=b.scrollHeight;this.style.display='none'">↓ Nuevo mensaje</button></div>
   <div class="flex gap-2 mt-2"><label class="btn2 cursor-pointer" style="padding:9px 11px">📷<input type="file" accept="image/*" class="hidden" onchange="A.chatImg(this)"></label><input id="cin" class="inp" placeholder="Escribe un mensaje…" onkeydown="if(event.key==='Enter')A.send()"><button class="btn3" onclick="A.send()">Enviar</button></div></div></div>`;
 }
 function adminOld(){
@@ -654,7 +694,7 @@ function adminOld(){
     return `<div class="card mb-3"><div class="flex justify-between items-start gap-2"><div><b>${q.code}</b> · ${e(q.customer.name)}<div class="mu text-xs">${e(q.customer.phone)} · ${e(q.customer.barrio)} · ${e(q.customer.slot)}</div></div><span class="bdg ${STc(q.status)}">${q.status}</span></div>
     ${q.items.map(i=>`<div class="text-sm mt-2">• ${e(spec(i))}${i.photo?`<img src='${i.photo}' class='rounded-lg mt-1' style='max-height:140px'>`:''}</div>`).join('')}
     <div class="mt-2 text-sm">Estimado al cliente: <b class="ac">${cop(q.estimate.low)} – ${cop(q.estimate.high)}</b></div>${q.estimate.cost?`<div class="mu text-xs">Costo base taller/aliado: ${cop(q.estimate.cost)}</div>`:''}${q.logistics?`<div class="mu text-xs">Zona: ${e(q.logistics.zone)}${q.logistics.amount?' · recargo logístico '+cop(q.logistics.amount):''}</div>`:''}
-    <div class="flex flex-wrap gap-2 mt-3"><button class="btn2" onclick="A.chat('${q.id}','admin')">💬 Chat con Cliente</button>
+    <div class="flex flex-wrap gap-2 mt-3"><button class="btn2" onclick="A.chat('${q.id}','admin')">💬 Chat con Cliente${ubadge(q.id,'c')}</button>
     ${q.status==='Nueva'?`<button class="btn2" onclick="A.status('${q.id}','Visita Agendada')">Confirmar visita</button>`:''}
     ${!q.sent&&q.status!=='Aprobada'?`<button class="btn3" onclick="A.sendAllies('${q.id}')">Enviar a aliados</button>`:''}</div>
     <div class='mt-3 pt-3' style='border-top:1px solid var(--bd)'><div class='text-xs font-bold'>Cotización formal post-visita</div>
@@ -686,7 +726,7 @@ function render(){if(ui.acta){$('#app').innerHTML=actaView(ui.acta);window.scrol
   +(ui.role==='admin'&&ui.admin?adminView():ui.role==='aliado'?allyJob():clientView())+(ui.role==='cliente'?`<div class="text-center mt-10"><button style="font-size:11px;color:var(--mu);opacity:.6" onclick="A.pinOpen()">Acceso Construlorza</button></div>`:'')+(ui.pin?pinModal():'')
   +(ui.form?bookModal():'')+(ui.chat?chatModal():'')+(ui.rv?reviewModal():'')
   +(ui.toast?`<div class="fixed top-16 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full text-sm" style="background:var(--ch);color:var(--chtx)">${e(ui.toast)}</div>`:'');
-  const m=$('#msgs');if(m)m.scrollTop=m.scrollHeight;
+  const m=$('#msgs');if(m)m.scrollTop=m.scrollHeight;updUnread();
 }
 render();
 const V0=(()=>{
