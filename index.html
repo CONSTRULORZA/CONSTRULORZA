@@ -211,6 +211,7 @@ function postView(){
   <label class="lbl" for="p_exp">Descripción de tu experiencia (años, tipo de obras)</label><textarea id="p_exp" class="inp" rows="3"></textarea>
   <label class="lbl" for="p_r1">Referencia 1 (nombre y teléfono)</label><input id="p_r1" class="inp"><label class="lbl" for="p_r2">Referencia 2 (nombre y teléfono)</label><input id="p_r2" class="inp">
   <div id="p_err" class="text-sm mt-2" style="color:#b3261e"></div><button id="p_btn" class="btn mt-3" onclick="A.postSend()">Enviar postulación</button><div class="mu text-xs mt-2">Al enviar, tu estado será "En revisión". No se da acceso automático a trabajos.</div></div>`}
+const lookupCard=()=>`<div class="card mt-6"><div class="font-bold">Consultar mi cotización</div><p class="mu text-xs mb-1">Ingresa tu código y los últimos 4 dígitos del teléfono con el que cotizaste para ver su estado o abrir tu chat.</p><div class="flex gap-2"><div class="flex-1"><label class="lbl" for="lk_code">Código</label><input id="lk_code" class="inp" placeholder="CL-1006" autocapitalize="characters" autocomplete="off"></div><div class="flex-1"><label class="lbl" for="lk_tel">Últimos 4 del teléfono</label><input id="lk_tel" class="inp" inputmode="numeric" maxlength="4" placeholder="0873" autocomplete="off"></div></div><div id="lk_err" class="text-sm mt-2" style="color:#b3261e"></div>${ui.lkMsg?`<div class="text-sm mt-2" style="color:#1b8a4a">${e(ui.lkMsg)}</div>`:''}<button id="lk_btn" class="btn2 w-full mt-2" onclick="A.lookup()">Consultar</button></div>`;
 async function dbSaveObra(id,datos){
   if(!sb)return;
   try{
@@ -549,6 +550,20 @@ ${q.items.length>1?`<table style='width:100%;border-collapse:collapse;margin-top
 const A={
   role(r){ui.role=r;ui.chat=null;render()},
   tab(t){ui.tab=t;render();if(t==='aliados')loadAllies()},
+  unmine(id){S.mine=(S.mine||[]).filter(x=>x!==id);save();render()},
+  async lookup(){const err=m=>{const x=$('#lk_err');if(x)x.textContent=m},raw=($('#lk_code')?.value||'').trim().toUpperCase().replace(/\s+/g,''),t4=($('#lk_tel')?.value||'').replace(/\D/g,''),m=raw.match(/^CL-?(\d{3,})$/);
+    if(!m)return err('Escribe tu código completo, por ejemplo CL-1006.');if(t4.length!==4)return err('Escribe los últimos 4 dígitos de tu teléfono.');
+    const code='CL-'+m[1];ui.lkMsg='';let tries=[];try{tries=JSON.parse(localStorage.getItem('construlorza_lk')||'[]').filter(x=>Date.now()-x<600000)}catch(x){}
+    if(tries.length>=5)return err('Demasiados intentos. Espera unos minutos e inténtalo de nuevo.');
+    tries.push(Date.now());try{localStorage.setItem('construlorza_lk',JSON.stringify(tries))}catch(x){}
+    const btn=$('#lk_btn');if(btn){btn.disabled=true;btn.textContent='Consultando…'}err('');
+    const ok=q=>q&&String((q.customer&&q.customer.phone)||'').replace(/\D/g,'').slice(-4)===t4;
+    let q=(S.quotes||[]).find(x=>x.code&&x.code.toUpperCase()===code);
+    if(!ok(q)&&sb){try{const {data}=await sb.from('proyectos').select('*').eq('datos->>code',code).limit(1);const row=data&&data[0];if(row){const d=row.datos||{};if(!d.id)d.id=row.id;if(row.estado)d.status=row.estado;q=d}}catch(x){}}
+    if(btn){btn.disabled=false;btn.textContent='Consultar'}
+    if(!ok(q))return err('No encontramos una cotización con esos datos. Revisa el código y los 4 dígitos.');
+    if(!(S.quotes||[]).some(x=>x.id===q.id))S.quotes.unshift(q);
+    S.mine=S.mine||[];if(!S.mine.includes(q.id))S.mine.push(q.id);save();ui.lkMsg='✓ Cotización '+q.code+' encontrada. Ya está en Mis solicitudes, con su estado y su chat.';render();syncMsgs(q.id)},
   postOpen(){ui.post=true;ui.postDone=null;try{location.hash='postular'}catch(x){}render();window.scrollTo(0,0)},
   postClose(){ui.post=false;ui.postDone=null;try{if(location.hash==='#postular')history.replaceState(null,'',location.href.split('#')[0])}catch(x){}render()},
   copyPost(){const u=location.href.split('#')[0]+'#postular';try{navigator.clipboard.writeText(u)}catch(x){}A.toast('Enlace copiado: '+u)},
@@ -593,7 +608,7 @@ const A={
       {f:'client',t:Date.now(),x:'FICHA TÉCNICA '+q.code+'\n• '+items.map(i=>spec(i)+(items.length>1?' → '+cop(rg(i).low)+' – '+cop(rg(i).high):'')).join('\n• ')+'\n• Estimado: '+cop(q.estimate.low)+' – '+cop(q.estimate.high)+' COP'+(za?' (incluye recargo logístico '+cop(za)+')':'')+'\n• Zona: '+ZONES[zi].n+'\n• Visita: '+q.customer.slot+' · '+q.customer.barrio},
       {f:'admin',t:Date.now()+1,x:'¡Hola '+q.customer.name.split(' ')[0]+'! Soy de Construlorza. Recibimos tu solicitud y te confirmamos la visita técnica en breve.'}];
     save();dbSaveQuote(q);for(const m of S.chats[id])dbAddMsg(id,'c',m.f,m.x,m.img,m.t);ui.form=false;ui.cart=[];ui.c=newC();ui.res=null;ui.chat={id,as:'client'};render()},
-  chat(id,as,k){ui.chat={id,as,k:k||'c'};markRead(id,ui.chat.k,as);render();syncMsgs(id);startChatPoll()},
+  chat(id,as,k){if(as==='client'&&ui.role!=='admin'&&!(S.mine||[]).includes(id))return;ui.chat={id,as,k:k||'c'};markRead(id,ui.chat.k,as);render();syncMsgs(id);startChatPoll()},
   closeChat(){if(ui.chat)markRead(ui.chat.id,ui.chat.k||'c',ui.chat.as);ui.chat=null;stopChatPoll();try{if(/^#chat-/.test(location.hash))history.replaceState(null,'',location.href.split('#')[0])}catch(x){}render()},
   openUnread(){const u=unreadList()[0];if(u)A.chat(u.pid,myAs(u.k),u.k)},
   waNotify(){const c=ui.chat,q=c&&Q(c.id);if(q)waSend(q,c.k||'c')},
@@ -698,8 +713,8 @@ function clientView(){
     <button class="card text-left" onclick="A.cat('lam')"><div class="text-2xl">🪵</div><b>Pisos laminados</b><div class="mu text-sm">Residencial o comercial, con guardaescobas opcional</div></button>
     <button class="card text-left" onclick="A.cat('mnt')"><div class="text-2xl">🧰</div><b>Mantenimiento</b><div class="mu text-sm">Pintura, hidrolavados y fontanería</div></button>
     <div class="card opacity-70" style="border-style:dashed"><div class="text-2xl">🔒</div><b>Remodelación Integral de Casa o Apartamento</b><div class="mt-1"><span class="bdg" style="background:var(--ac);color:#fff">Plan Premium - Próximamente</span></div></div></div>`;
-    const mine=S.quotes.filter(q=>(S.mine||[]).includes(q.id));if(!mine.length)return h+vitrina();
-    h+=`<h2 class="font-bold mt-6 mb-2">Solicitudes recientes</h2>`+mine.map(q=>`<div class="card mb-2 flex flex-wrap items-center justify-between gap-2"><div class="min-w-0"><b>${q.code}</b> ${stageBadge(q)}<div class="mu text-xs truncate">${e(q.items.map(i=>i.label).join(' + '))} · ${e(q.customer.barrio)}</div></div><button class="btn2" onclick="A.chat('${q.id}','client')">💬 Chat${ubadge(q.id,'c')}</button>${rvBtn(q)}</div>`).join('');h+=vitrina();
+    const mine=S.quotes.filter(q=>(S.mine||[]).includes(q.id));h+=lookupCard();if(!mine.length)return h+vitrina();
+    h+=`<h2 class="font-bold mt-6 mb-2">Mis solicitudes</h2>`+mine.map(q=>`<div class="card mb-2 flex flex-wrap items-center justify-between gap-2"><div class="min-w-0"><b>${q.code}</b> ${stageBadge(q)}<div class="mu text-xs truncate">${e(q.items.map(i=>i.label).join(' + '))} · ${e(q.customer.barrio)}</div></div><button class="btn2" onclick="A.chat('${q.id}','client')">💬 Chat${ubadge(q.id,'c')}</button>${rvBtn(q)}<button class="mu text-xs" onclick="A.unmine('${q.id}')">Quitar de este dispositivo</button></div>`).join('');h+=vitrina();
     return h;
   }
   if(c.cat==='mnt')return mntMenu();if(c.cat==='dry')return dryForm(c);if(isSvc(c.cat))return svcForm(c);const carp=c.cat==='carp',types=carp?CARP:HERR;
