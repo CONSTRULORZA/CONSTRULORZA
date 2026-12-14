@@ -211,7 +211,8 @@ function postView(){
   <label class="lbl" for="p_exp">Descripción de tu experiencia (años, tipo de obras)</label><textarea id="p_exp" class="inp" rows="3"></textarea>
   <label class="lbl" for="p_r1">Referencia 1 (nombre y teléfono)</label><input id="p_r1" class="inp"><label class="lbl" for="p_r2">Referencia 2 (nombre y teléfono)</label><input id="p_r2" class="inp">
   <div id="p_err" class="text-sm mt-2" style="color:#b3261e"></div><button id="p_btn" class="btn mt-3" onclick="A.postSend()">Enviar postulación</button><div class="mu text-xs mt-2">Al enviar, tu estado será "En revisión". No se da acceso automático a trabajos.</div></div>`}
-const lookupCard=()=>`<div class="card mt-6"><div class="font-bold">Consultar mi cotización</div><p class="mu text-xs mb-1">Ingresa tu código y los últimos 4 dígitos del teléfono con el que cotizaste para ver su estado o abrir tu chat.</p><div class="flex gap-2"><div class="flex-1"><label class="lbl" for="lk_code">Código</label><input id="lk_code" class="inp" placeholder="CL-1006" autocapitalize="characters" autocomplete="off"></div><div class="flex-1"><label class="lbl" for="lk_tel">Últimos 4 del teléfono</label><input id="lk_tel" class="inp" inputmode="numeric" maxlength="4" placeholder="0873" autocomplete="off"></div></div><div id="lk_err" class="text-sm mt-2" style="color:#b3261e"></div>${ui.lkMsg?`<div class="text-sm mt-2" style="color:#1b8a4a">${e(ui.lkMsg)}</div>`:''}<button id="lk_btn" class="btn2 w-full mt-2" onclick="A.lookup()">Consultar</button></div>`;
+const lookupCard=()=>`<div class="card mt-6"><div class="font-bold">Consultar mi cotización</div><p class="mu text-xs mb-1">Ingresa tu código y los últimos 4 dígitos del teléfono con el que cotizaste para ver el estado de tu cotización o abrir tu chat.</p><div class="flex gap-2"><div class="flex-1"><label class="lbl" for="lk_code">Código</label><input id="lk_code" class="inp" placeholder="CL-1006" autocapitalize="characters" autocomplete="off"></div><div class="flex-1"><label class="lbl" for="lk_tel">Últimos 4 del teléfono</label><input id="lk_tel" class="inp" inputmode="numeric" maxlength="4" placeholder="0873" autocomplete="off"></div></div><div id="lk_err" class="text-sm mt-2" style="color:#b3261e"></div>${ui.lkMsg?`<div class="text-sm mt-2" style="color:#1b8a4a">${e(ui.lkMsg)}</div>`:''}<button id="lk_btn" class="btn2 w-full mt-2" onclick="A.lookup()">Consultar</button>${lookupRes()}</div>`;
+const lookupRes=()=>{const q=ui.lkRes&&Q(ui.lkRes);if(!q)return '';return `<div class="rounded-xl p-3 mt-3" style="background:var(--bg);border:1px solid var(--ac)"><div class="flex flex-wrap items-center justify-between gap-2"><div class="min-w-0"><b>${q.code}</b> ${stageBadge(q)}<div class="mu text-xs">${e(q.items.map(i=>i.label).join(' + '))} · ${e(q.customer.barrio)}</div></div><button class="btn2" onclick="A.chat('${q.id}','client')">💬 Chat${ubadge(q.id,'c')}</button>${rvBtn(q)}</div><button class="mu text-xs mt-2" onclick="A.lkClose()">Cerrar consulta</button></div>`};
 async function dbSaveObra(id,datos){
   if(!sb)return;
   try{
@@ -550,6 +551,7 @@ ${q.items.length>1?`<table style='width:100%;border-collapse:collapse;margin-top
 const A={
   role(r){ui.role=r;ui.chat=null;render()},
   tab(t){ui.tab=t;render();if(t==='aliados')loadAllies()},
+  lkClose(){ui.lkRes=null;ui.lkMsg='';render()},
   unmine(id){S.mine=(S.mine||[]).filter(x=>x!==id);save();render()},
   async lookup(){const err=m=>{const x=$('#lk_err');if(x)x.textContent=m},raw=($('#lk_code')?.value||'').trim().toUpperCase().replace(/\s+/g,''),t4=($('#lk_tel')?.value||'').replace(/\D/g,''),m=raw.match(/^CL-?(\d{3,})$/);
     if(!m)return err('Escribe tu código completo, por ejemplo CL-1006.');if(t4.length!==4)return err('Escribe los últimos 4 dígitos de tu teléfono.');
@@ -563,7 +565,7 @@ const A={
     if(btn){btn.disabled=false;btn.textContent='Consultar'}
     if(!ok(q))return err('No encontramos una cotización con esos datos. Revisa el código y los 4 dígitos.');
     if(!(S.quotes||[]).some(x=>x.id===q.id))S.quotes.unshift(q);
-    S.mine=S.mine||[];if(!S.mine.includes(q.id))S.mine.push(q.id);save();ui.lkMsg='✓ Cotización '+q.code+' encontrada. Ya está en Mis solicitudes, con su estado y su chat.';render();syncMsgs(q.id)},
+    S.mine=S.mine||[];if(!S.mine.includes(q.id))S.mine.push(q.id);save();ui.lkRes=q.id;ui.lkMsg='✓ Cotización '+q.code+' encontrada.';render();syncMsgs(q.id)},
   postOpen(){ui.post=true;ui.postDone=null;try{location.hash='postular'}catch(x){}render();window.scrollTo(0,0)},
   postClose(){ui.post=false;ui.postDone=null;try{if(location.hash==='#postular')history.replaceState(null,'',location.href.split('#')[0])}catch(x){}render()},
   copyPost(){const u=location.href.split('#')[0]+'#postular';try{navigator.clipboard.writeText(u)}catch(x){}A.toast('Enlace copiado: '+u)},
@@ -713,8 +715,7 @@ function clientView(){
     <button class="card text-left" onclick="A.cat('lam')"><div class="text-2xl">🪵</div><b>Pisos laminados</b><div class="mu text-sm">Residencial o comercial, con guardaescobas opcional</div></button>
     <button class="card text-left" onclick="A.cat('mnt')"><div class="text-2xl">🧰</div><b>Mantenimiento</b><div class="mu text-sm">Pintura, hidrolavados y fontanería</div></button>
     <div class="card opacity-70" style="border-style:dashed"><div class="text-2xl">🔒</div><b>Remodelación Integral de Casa o Apartamento</b><div class="mt-1"><span class="bdg" style="background:var(--ac);color:#fff">Plan Premium - Próximamente</span></div></div></div>`;
-    const mine=S.quotes.filter(q=>(S.mine||[]).includes(q.id));h+=lookupCard();if(!mine.length)return h+vitrina();
-    h+=`<h2 class="font-bold mt-6 mb-2">Mis solicitudes</h2>`+mine.map(q=>`<div class="card mb-2 flex flex-wrap items-center justify-between gap-2"><div class="min-w-0"><b>${q.code}</b> ${stageBadge(q)}<div class="mu text-xs truncate">${e(q.items.map(i=>i.label).join(' + '))} · ${e(q.customer.barrio)}</div></div><button class="btn2" onclick="A.chat('${q.id}','client')">💬 Chat${ubadge(q.id,'c')}</button>${rvBtn(q)}<button class="mu text-xs" onclick="A.unmine('${q.id}')">Quitar de este dispositivo</button></div>`).join('');h+=vitrina();
+    h+=lookupCard();h+=vitrina();
     return h;
   }
   if(c.cat==='mnt')return mntMenu();if(c.cat==='dry')return dryForm(c);if(isSvc(c.cat))return svcForm(c);const carp=c.cat==='carp',types=carp?CARP:HERR;
